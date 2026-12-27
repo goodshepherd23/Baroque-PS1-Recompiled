@@ -1,0 +1,158 @@
+diff --git a/runtime/CMakeLists.txt b/runtime/CMakeLists.txt
+index 353e7987e..50c2e766c 100644
+--- a/runtime/CMakeLists.txt
++++ b/runtime/CMakeLists.txt
+@@ -107,6 +107,16 @@ if(BUILD_TESTING)
+         $<$<BOOL:${PSX_SDL3}>:PSX_SDL3=1>)
+     target_link_libraries(keyboard_pad_chord_test PRIVATE ${PSX_SDL_LIBRARIES})
+     add_test(NAME keyboard_pad_chord_test COMMAND keyboard_pad_chord_test)
++    add_executable(keybinds_path_test
++        tests/test_keybinds_path.c
++        src/psx_keybinds.c)
++    target_include_directories(keybinds_path_test PRIVATE
++        include ${PSX_SDL_INCLUDE_DIRS})
++    target_compile_definitions(keybinds_path_test PRIVATE
++        SDL_MAIN_HANDLED
++        $<$<BOOL:${PSX_SDL3}>:PSX_SDL3=1>)
++    target_link_libraries(keybinds_path_test PRIVATE ${PSX_SDL_LIBRARIES})
++    add_test(NAME keybinds_path_test COMMAND keybinds_path_test)
+ 
+     # Generic external replacement-pack core. The renderer integration is a
+     # separate consumer; this target pins pack discovery, deterministic keying,
+diff --git a/runtime/src/psx_keybinds.c b/runtime/src/psx_keybinds.c
+index 76fe83486..bea506481 100644
+--- a/runtime/src/psx_keybinds.c
++++ b/runtime/src/psx_keybinds.c
+@@ -13,6 +13,7 @@
+ #include <string.h>
+ #include <ctype.h>
+ #include <stddef.h>
++#include <sys/stat.h>
+ 
+ /* Mouse-button pseudo-scancodes. Values sit above SDL's keyboard scancode
+  * space (SDL_NUM_SCANCODES == 512), so they flow through the existing
+@@ -179,40 +180,30 @@ static const char *scancode_to_name(SDL_Scancode sc) {
+ 
+ static char s_ini_path[1024] = {0};
+ 
++static int is_directory(const char *path) {
++    struct stat st;
++    return stat(path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR;
++}
++
+ /* Resolve keybinds.ini alongside exe_path. exe_path may be a file (argv[0] /
+- * the exe) or a directory (the exe dir the launcher passes) — either works. */
++ * the exe) or a directory (the exe dir the launcher passes) — either works.
++ * Ask the file system which it is: the name cannot tell, because Linux and
++ * macOS executables have no extension and folders may contain dots. */
+ static void derive_ini_path(const char *exe_path) {
+     if (!exe_path || !*exe_path) {
+         strcpy(s_ini_path, "keybinds.ini");
+         return;
+     }
+-    /* Find the last path separator; if none, treat the whole thing as a dir. */
+-    const char *slash = NULL;
+-    for (const char *p = exe_path; *p; p++)
+-        if (*p == '/' || *p == '\\') slash = p;
+-
+-    /* Heuristic: a path ending in a separator, or with no extension in the last
+-     * component, is treated as a directory; otherwise strip the file name. */
+     size_t len = strlen(exe_path);
+-    int ends_sep = (exe_path[len-1] == '/' || exe_path[len-1] == '\\');
+-    const char *last = slash ? slash + 1 : exe_path;
+-    int has_ext = strchr(last, '.') != NULL;
+-
+-    char dir[1024];
+-    if (ends_sep) {
+-        snprintf(dir, sizeof(dir), "%s", exe_path);
+-    } else if (!has_ext) {
+-        /* directory path without trailing sep */
+-        snprintf(dir, sizeof(dir), "%s/", exe_path);
+-    } else if (slash) {
+-        size_t dl = (size_t)(slash - exe_path) + 1;
+-        if (dl >= sizeof(dir)) dl = sizeof(dir) - 1;
+-        memcpy(dir, exe_path, dl);
+-        dir[dl] = '\0';
++    const char *sep = "";
++    if (is_directory(exe_path)) {
++        if (exe_path[len-1] != '/' && exe_path[len-1] != '\\') sep = "/";
+     } else {
+-        dir[0] = '\0';
++        /* A file: keep everything up to the last separator (none = cwd). */
++        while (len > 0 && exe_path[len-1] != '/' && exe_path[len-1] != '\\') len--;
+     }
+-    snprintf(s_ini_path, sizeof(s_ini_path), "%skeybinds.ini", dir);
++    snprintf(s_ini_path, sizeof(s_ini_path), "%.*s%skeybinds.ini",
++             (int)len, exe_path, sep);
+ }
+ 
+ static void write_player_section(FILE *f, const char *section,
+diff --git a/runtime/tests/test_keybinds_path.c b/runtime/tests/test_keybinds_path.c
+new file mode 100644
+index 000000000..03940ee79
+--- /dev/null
++++ b/runtime/tests/test_keybinds_path.c
+@@ -0,0 +1,63 @@
++/* keybinds.ini must be found next to the executable whatever the executable is
++ * called. Linux and macOS builds have no extension, which used to be taken for
++ * a directory name: <dir>/Game_Recompiled/keybinds.ini (Baroque issue #2). */
++#include "psx_keybinds.h"
++
++#include <stdio.h>
++#include <string.h>
++
++#ifdef _WIN32
++#include <direct.h>
++#define make_dir(p) _mkdir(p)
++#else
++#include <sys/stat.h>
++#define make_dir(p) mkdir(p, 0777)
++#endif
++
++static int failures;
++
++static void put_file(const char *path, const char *text) {
++    FILE *f = fopen(path, "w");
++    if (!f) { fprintf(stderr, "FAIL cannot write %s\n", path); failures++; return; }
++    fputs(text, f);
++    fclose(f);
++}
++
++/* Each case starts from the defaults (Start = Return); the ini says K. */
++static void expect_loaded(const char *label, const char *exe_path) {
++    psx_keybinds_reset_player(1);
++    psx_keybinds_init(exe_path);
++    if (psx_keybinds_get_button(1, PSX_KB_START) == SDL_SCANCODE_K) return;
++    fprintf(stderr, "FAIL %s: %s did not load the ini beside it\n", label, exe_path);
++    failures++;
++}
++
++int main(void) {
++    static const char ini[] = "[player1]\nstart = K\n";
++    make_dir("kbpath_plain");
++    make_dir("kbpath_v0.1.7");
++    put_file("kbpath_plain/keybinds.ini", ini);
++    put_file("kbpath_plain/Game_Recompiled", "");
++    put_file("kbpath_plain/Game_Recompiled.exe", "");
++    put_file("kbpath_v0.1.7/keybinds.ini", ini);
++    put_file("kbpath_v0.1.7/Game_Recompiled", "");
++
++    expect_loaded("exe without extension", "kbpath_plain/Game_Recompiled");
++    expect_loaded("exe with extension",    "kbpath_plain/Game_Recompiled.exe");
++    expect_loaded("exe in dotted folder",  "kbpath_v0.1.7/Game_Recompiled");
++    expect_loaded("folder",                "kbpath_plain");
++    expect_loaded("folder with separator", "kbpath_plain/");
++    expect_loaded("dotted folder",         "kbpath_v0.1.7");
++
++    /* A bare name, as argv[0] is for a program started through PATH. */
++    put_file("keybinds.ini", ini);
++    expect_loaded("bare exe name", "Game_Recompiled");
++    remove("keybinds.ini");
++
++    if (failures) {
++        fprintf(stderr, "keybinds path: %d failure(s)\n", failures);
++        return 1;
++    }
++    fprintf(stderr, "keybinds path: passed\n");
++    return 0;
++}

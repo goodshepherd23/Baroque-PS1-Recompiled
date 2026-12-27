@@ -136,6 +136,7 @@ jobs:
         grep -q "def unpack_chd" psxrecomp/psxrecomp_cli.py
         grep -q psx_savestate_load_count psxrecomp/runtime/include/mod_plugins.h
         grep -q "w > fb_w + 16" psxrecomp/runtime/src/gpu_gl_renderer.c
+        grep -q "is_directory(exe_path)" psxrecomp/runtime/src/psx_keybinds.c
         for p in patches/recomp-ui/*.patch; do
           git -C recomp-ui apply --whitespace=nowarn "../$p"
           echo "applied $p"
