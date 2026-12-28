@@ -1,0 +1,39 @@
+diff --git a/host/psxrecomp_codegen_host.c b/host/psxrecomp_codegen_host.c
+index 85e10e1..b6cc29f 100644
+--- a/host/psxrecomp_codegen_host.c
++++ b/host/psxrecomp_codegen_host.c
+@@ -1827,7 +1827,11 @@ static void cli_fail_msg(char* err_msg, size_t err_cap, const char* fail_label,
+                          long code, const CliTail* t) {
+     const char* why = t->last_err[0] ? t->last_err : t->last;
+     if (code == 3) {
+-        snprintf(err_msg, err_cap, "Disc verification failed (wrong dump).");
++        /* The CLI's own message says which disc the title needs, if it can. */
++        snprintf(err_msg, err_cap, "%s",
++                 strncmp(t->last_err, "Wrong disc", 10) == 0
++                     ? t->last_err
++                     : "Disc verification failed (wrong dump).");
+         return;
+     }
+     if (why[0])
+diff --git a/psxrecomp_cli.py b/psxrecomp_cli.py
+index 8773ae0..afb3960 100644
+--- a/psxrecomp_cli.py
++++ b/psxrecomp_cli.py
+@@ -942,10 +942,16 @@ def verify_disc_path(
+     if not ok and sizes and size in sizes and not md5s and not sha1s:
+         ok = True
+     if not ok:
+-        raise DiscVerifyError(
++        detail = (
+             f"disc digests not in prepare_disc.known_* "
+             f"(size={size} md5={md5} sha1={sha1})"
+         )
++        # A title can say in plain words which disc it needs; the digests
++        # still go to the log for bug reports.
++        wrong_disc = str(prep.get("wrong_disc_message") or "").strip()
++        if wrong_disc:
++            progress.log(detail)
++        raise DiscVerifyError(wrong_disc or detail)
+     identity["verified"] = True
+     return identity
+ 

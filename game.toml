@@ -34,6 +34,10 @@ known_crc32 = [
   "7f1ebddf",
 ]
 
+# Shown to the player when setup refuses a disc. It must start with "Wrong disc"
+# and stay under 240 characters (tests/test_wrong_disc_message.py checks both).
+wrong_disc_message = "Wrong disc. This needs the Japanese PlayStation disc (SLPM-86328) with the English v1.02 fan translation already applied, as a .cue with both .bin tracks or a .chd. Untranslated discs and other patch versions do not work."
+
 [recompiler]
 bios_config = "psxrecomp/bios/OpenBIOS.toml"
 seeds = "seeds/ghidra_funcs.txt"
