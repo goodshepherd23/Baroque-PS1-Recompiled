@@ -1,0 +1,181 @@
+diff --git a/runtime/include/mod_plugins.h b/runtime/include/mod_plugins.h
+index 066b632..0a4d7e1 100644
+--- a/runtime/include/mod_plugins.h
++++ b/runtime/include/mod_plugins.h
+@@ -26,6 +26,32 @@ int psx_mod_register_function_entry_plugin(
+ /* Called only from generated functions explicitly listed by the game config. */
+ void psx_mod_function_entry(struct CPUState* cpu, uint32_t address);
+ 
++/*
++ * On/off switches a game adds to the in-game settings panel (F1). The game owns
++ * the value and where it is kept; the panel only shows and flips it. All strings
++ * must outlive the program. `enabled` may be NULL (always usable); while it
++ * returns 0 the row is dimmed and cannot be changed. Register before main()
++ * (PSX_MOD_CONSTRUCTOR). Returns 0 when the table is full or a field is missing.
++ */
++typedef struct PSXModMenuSwitch {
++    const char* key;
++    const char* section;
++    const char* label;
++    const char* description;
++    int (*get)(void);
++    int (*set)(int on);
++    int (*enabled)(void);
++} PSXModMenuSwitch;
++int psx_mod_register_menu_switch(const PSXModMenuSwitch* item);
++int psx_mod_menu_switch_count(void);
++const PSXModMenuSwitch* psx_mod_menu_switch(int index);
++/* One game callback per guest VBlank that does not depend on the mod selection.
++ * It is not called in netplay sessions. */
++int psx_mod_register_game_vblank(PSXModVBlankCallback callback);
++/* The folder settings.toml is in, UTF-8, without a trailing separator. Returns 0
++ * (and an empty string) until the program has resolved it. */
++int psx_mod_settings_folder(char* out, uint32_t out_size);
++
+ /* Narrow guest services available to trusted plugin callbacks. */
+ int psx_mod_game_started(void);
+ /* Save-state and rewind loads completed so far (changes when the game state
+diff --git a/runtime/src/main.cpp b/runtime/src/main.cpp
+index 9461ea9..43a8342 100644
+--- a/runtime/src/main.cpp
++++ b/runtime/src/main.cpp
+@@ -1222,6 +1222,17 @@ static bool          g_video_win_w_explicit = false; /* user chose a width */
+  * standard settings it actually exposes and never persists a session disc or
+  * the transient controller-port route. */
+ static std::filesystem::path g_runtime_settings_path;
++
++extern "C" int psx_mod_settings_folder(char* out, uint32_t out_size) {
++    if (!out || !out_size) return 0;
++    out[0] = '\0';
++    if (g_runtime_settings_path.empty()) return 0;
++    const auto folder = g_runtime_settings_path.parent_path().u8string();
++    const std::string text(folder.begin(), folder.end());
++    if (text.empty() || text.size() >= out_size) return 0;
++    std::memcpy(out, text.c_str(), text.size() + 1);
++    return 1;
++}
+ static bool          g_audio_spu_hq   = false; /* SPU float-shadow (env overrides) */
+ static int           g_audio_freq     = 44100; /* host device request */
+ static int           g_auto_skip_fmv  = 0;   /* skip FMVs the instant they're detected */
+@@ -6153,6 +6164,16 @@ static const char kRuntimeDiscChange[] = "psx.disc_change";
+ static const char kRuntimeDiscReinsert[] = "psx.disc_reinsert";
+ static const char *const kControllerRouteChoices[] = { "Port 1", "Port 2" };
+ 
++/* A switch the game registered for this panel (mod_plugins.h), or NULL. */
++static const PSXModMenuSwitch *runtime_ui_game_switch(
++    const RecompRuntimeUiItem *item) {
++    for (int i = 0; i < psx_mod_menu_switch_count(); ++i) {
++        const PSXModMenuSwitch *s = psx_mod_menu_switch(i);
++        if (std::strcmp(item->key, s->key) == 0) return s;
++    }
++    return nullptr;
++}
++
+ static int runtime_ui_get_value(void*, const RecompRuntimeUiItem *item,
+                                 int *value_out) {
+     if (!item || !item->key || !value_out) return 0;
+@@ -6168,6 +6189,8 @@ static int runtime_ui_get_value(void*, const RecompRuntimeUiItem *item,
+         *value_out = host_volume_get();
+     else if (std::strcmp(item->key, kRuntimeControllerRoute) == 0)
+         *value_out = g_controller_ports_swapped ? 1 : 0;
++    else if (const PSXModMenuSwitch *s = runtime_ui_game_switch(item))
++        *value_out = s->get() ? 1 : 0;
+     else
+         return 0;
+     return 1;
+@@ -6209,6 +6232,8 @@ static int runtime_ui_set_value(void*, const RecompRuntimeUiItem *item,
+         const int requested = value ? 1 : 0;
+         if (requested != (g_controller_ports_swapped ? 1 : 0))
+             controller_port_route_toggle();
++    } else if (const PSXModMenuSwitch *s = runtime_ui_game_switch(item)) {
++        if ((s->enabled && !s->enabled()) || !s->set(value ? 1 : 0)) return 0;
+     } else {
+         return 0;
+     }
+@@ -6313,6 +6338,8 @@ static int runtime_ui_is_enabled(void*, const RecompRuntimeUiItem *item) {
+         return !psx_netplay_active();
+     if (std::strcmp(item->key, kRuntimeDiscReinsert) == 0)
+         return !psx_netplay_active() && cdrom_has_disc();
++    if (const PSXModMenuSwitch *s = runtime_ui_game_switch(item))
++        return !psx_netplay_active() && (!s->enabled || s->enabled());
+     return 1;
+ }
+ 
+@@ -6324,7 +6351,14 @@ static void runtime_ui_visibility_changed(void*, int open) {
+ static void runtime_settings_ui_ensure_created(void) {
+     if (g_runtime_settings_ui) return;
+ 
+-    static const RecompRuntimeUiItem extras[] = {
++    std::vector<RecompRuntimeUiItem> extras;
++    for (int i = 0; i < psx_mod_menu_switch_count(); ++i) {
++        const PSXModMenuSwitch *s = psx_mod_menu_switch(i);
++        extras.push_back({ s->key, s->section, s->label, s->description,
++                           RECOMP_RUNTIME_UI_BOOL, 0, 1, 1, nullptr, 0,
++                           nullptr });
++    }
++    static const RecompRuntimeUiItem host_extras[] = {
+         { kRuntimeControllerRoute, "Input", "Controller 1 route",
+           "Move host controller 1 between console ports without restarting.",
+           RECOMP_RUNTIME_UI_CHOICE, 0, 1, 1, kControllerRouteChoices, 2,
+@@ -6337,6 +6371,8 @@ static void runtime_settings_ui_ensure_created(void) {
+           RECOMP_RUNTIME_UI_ACTION, 0, 0, 0, nullptr, 0, nullptr },
+     };
+ 
++    extras.insert(extras.end(), std::begin(host_extras), std::end(host_extras));
++
+     RecompRuntimeUiStandardConfig config{};
+     config.menu.title = "Runtime settings";
+     config.menu.subtitle = "Paused - live settings and session tools";
+@@ -6358,8 +6394,8 @@ static void runtime_settings_ui_ensure_created(void) {
+         RECOMP_RUNTIME_UI_STANDARD_VOLUME |
+         RECOMP_RUNTIME_UI_STANDARD_RESUME;
+     config.window_scale_max = 4;
+-    config.extra_items = extras;
+-    config.extra_item_count = sizeof(extras) / sizeof(extras[0]);
++    config.extra_items = extras.data();   /* copied by create_standard */
++    config.extra_item_count = extras.size();
+     g_runtime_settings_ui = recomp_runtime_ui_create_standard(&config);
+     g_runtime_ui_context.ui = g_runtime_settings_ui;
+     psx_savestate_menu_set_runtime_ui(g_runtime_settings_ui);
+diff --git a/runtime/src/mod_runtime.cpp b/runtime/src/mod_runtime.cpp
+index 4958e6a..d14fe9c 100644
+--- a/runtime/src/mod_runtime.cpp
++++ b/runtime/src/mod_runtime.cpp
+@@ -1283,8 +1283,37 @@ extern "C" void mod_runtime_activate_plugins(void) {
+     }
+ }
+ 
++static constexpr int kMenuSwitchMax = 16;
++static PSXModMenuSwitch s_menu_switches[kMenuSwitchMax];
++static int s_menu_switch_count;
++static PSXModVBlankCallback s_game_vblank;
++
++extern "C" int psx_mod_register_menu_switch(const PSXModMenuSwitch* item) {
++    if (!item || !item->key || !item->section || !item->label ||
++        !item->get || !item->set || s_menu_switch_count >= kMenuSwitchMax)
++        return 0;
++    s_menu_switches[s_menu_switch_count++] = *item;
++    return 1;
++}
++
++extern "C" int psx_mod_menu_switch_count(void) { return s_menu_switch_count; }
++
++extern "C" const PSXModMenuSwitch* psx_mod_menu_switch(int index) {
++    return index >= 0 && index < s_menu_switch_count ? &s_menu_switches[index]
++                                                     : nullptr;
++}
++
++extern "C" int psx_mod_register_game_vblank(PSXModVBlankCallback callback) {
++    if (!callback || s_game_vblank) return 0;
++    s_game_vblank = callback;
++    return 1;
++}
++
++extern "C" int psx_netplay_active(void);
++
+ extern "C" void mod_runtime_on_vblank(void) {
+     using namespace PSXRecompV4;
++    if (s_game_vblank && !psx_netplay_active()) s_game_vblank();
+     RuntimeMods& s = state();
+     if (!s.initialized || !s.plan.ok) return;
+     for (const ModResolution::Plugin& plugin : s.plan.plugins) {

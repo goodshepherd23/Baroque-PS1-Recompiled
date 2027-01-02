@@ -54,6 +54,15 @@
           "path": "{install}/build-release/settings.toml"
         }
       ]
+    },
+    {
+      "id": "cheats",
+      "format": "ini",
+      "file": [
+        {
+          "path": "{install}/build-release/cheats.ini"
+        }
+      ]
     }
   ],
   "saves": [
@@ -215,6 +224,78 @@
       ],
       "defaults": {
         "video/vsync": "\"immediate\""
+      }
+    },
+    {
+      "id": "cheat_hp",
+      "in": "cheats",
+      "label": "Infinite HP",
+      "group": "Cheats",
+      "help": "Your HP stays full. Cheats can also be switched in the game with F1, in the Outer World. Achievements you unlock with a cheat on count as Casual.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "Cheats/InfiniteHP": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "Cheats/InfiniteHP": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "Cheats/InfiniteHP": "0"
+      }
+    },
+    {
+      "id": "cheat_vitality",
+      "in": "cheats",
+      "label": "Infinite Vitality",
+      "group": "Cheats",
+      "help": "Vitality never runs down, so it does not start to drain HP. Achievements you unlock with a cheat on count as Casual.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "Cheats/InfiniteVitality": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "Cheats/InfiniteVitality": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "Cheats/InfiniteVitality": "0"
+      }
+    },
+    {
+      "id": "cheat_stats",
+      "in": "cheats",
+      "label": "Attack and Defence 99",
+      "group": "Cheats",
+      "help": "The new values are kept in your save, even if you switch this off later. Achievements you unlock with a cheat on count as Casual.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "Cheats/MaxStats": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "Cheats/MaxStats": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "Cheats/MaxStats": "0"
       }
     }
   ],

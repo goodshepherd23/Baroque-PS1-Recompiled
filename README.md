@@ -69,7 +69,7 @@ Addresses for list authors (rcheevos PlayStation map, RAM = address − 0x800000
 
 | Value | Address | Size |
 |---|---|---|
-| Location: low byte = floor, high byte = region (0x01 = tower) | `0x0BF698` | 16-bit |
+| Location: high byte = region (0x00 = Outer World, 0x01 = tower), low byte = floor from 0 (0x0100 = 1F) | `0x0BF698` | 16-bit |
 | Level | `0x0BFE74` | 8-bit |
 | EXP | `0x0BFE78` | 32-bit |
 | HP now / max | `0x0BFE80` / `0x0BFE82` | 16-bit |
@@ -77,10 +77,17 @@ Addresses for list authors (rcheevos PlayStation map, RAM = address − 0x800000
 
 ## Cheats (optional)
 
-The launcher's **Mods** page has a **Cheats** group, all off by default:
-**Infinite HP**, **Infinite Vitality** and **Attack and Defence 99** (the last one
-is kept in your save, so turning it off does not undo it). Turning on any cheat
-makes achievements you unlock afterwards count as Casual.
+**Infinite HP**, **Infinite Vitality** and **Attack and Defence 99**, all off at
+first. Switch them in the game: press **F1** and choose **Cheats**. That works
+in the Outer World only; cheats that are on keep working inside. The same switches
+are on the game's page in RecompLauncher and apply on the next start. Both use
+`build-release/cheats.ini`.
+
+Attack and Defence 99 is kept in your save, so turning it off does not undo it.
+Using any cheat makes achievements you unlock afterwards count as Casual.
+
+Up to 0.1.9 the cheats were on the launcher's **Mods** page. If you had one on
+there, switch it on again in the new place.
 
 ## Logs
 
