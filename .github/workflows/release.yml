@@ -127,6 +127,7 @@ jobs:
         grep -q "w > fb_w + 16" psxrecomp/runtime/src/gpu_gl_renderer.c
         grep -q "is_directory(exe_path)" psxrecomp/runtime/src/psx_keybinds.c
         grep -q wrong_disc_message psxrecomp/psxrecomp_cli.py
+        grep -q psx_mod_register_menu_switch psxrecomp/runtime/src/mod_runtime.cpp
         python3 tests/test_wrong_disc_message.py
         for p in patches/recomp-ui/*.patch; do
           git -C recomp-ui apply --whitespace=nowarn "../$p"
